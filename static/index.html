@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Luna English</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background: linear-gradient(135deg, #1a0533 0%, #0d001a 100%);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      padding: 20px;
+    }
+
+    .card {
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(168,85,247,0.3);
+      border-radius: 28px;
+      padding: 36px 28px;
+      width: 100%;
+      max-width: 420px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .logo { font-size: 2rem; font-weight: 800; letter-spacing: 1px; }
+    .logo em { color: #a855f7; font-style: normal; }
+
+    .avatar {
+      width: 130px;
+      height: 130px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #7c3aed, #a855f7);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 4rem;
+      border: 3px solid rgba(168,85,247,0.5);
+      transition: transform 0.3s, box-shadow 0.3s;
+    }
+    .avatar.speaking {
+      animation: pulse 1s infinite;
+      box-shadow: 0 0 30px rgba(168,85,247,0.7);
+    }
+    @keyframes pulse {
+      0%,100% { transform: scale(1); }
+      50%      { transform: scale(1.06); }
+    }
+
+    .status {
+      font-size: 0.9rem;
+      color: #c084fc;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      min-height: 22px;
+    }
+
+    .transcript {
+      width: 100%;
+      background: rgba(0,0,0,0.3);
+      border-radius: 14px;
+      padding: 14px;
+      min-height: 90px;
+      max-height: 160px;
+      overflow-y: auto;
+      font-size: 0.88rem;
+      line-height: 1.6;
+    }
+    .transcript .luna  { color: #c084fc; }
+    .transcript .child { color: #a3e635; }
+
+    .btn {
+      width: 100%;
+      padding: 16px;
+      border: none;
+      border-radius: 16px;
+      font-size: 1.05rem;
+      font-weight: 700;
+      cursor: pointer;
+      letter-spacing: 1px;
+      transition: all 0.2s;
+    }
+    .btn-start {
+      background: linear-gradient(135deg, #7c3aed, #a855f7);
+      color: #fff;
+    }
+    .btn-start:hover { filter: brightness(1.15); transform: translateY(-1px); }
+    .btn-stop  {
+      background: rgba(239,68,68,0.2);
+      color: #fca5a5;
+      border: 1px solid rgba(239,68,68,0.4);
+    }
+    .btn-stop:hover { background: rgba(239,68,68,0.35); }
+
+    .hidden { display: none !important; }
+
+    .stars {
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: -1;
+    }
+    .star {
+      position: absolute;
+      border-radius: 50%;
+      background: #a855f7;
+      animation: twinkle var(--d) infinite;
+      opacity: 0;
+    }
+    @keyframes twinkle {
+      0%,100% { opacity: 0; }
+      50%      { opacity: var(--o); }
+    }
+  </style>
+</head>
+<body>
+
+<div class="stars" id="stars"></div>
+
+<div class="card">
+  <div class="logo"><em>L</em>UNA <em>E</em>NGLISH</div>
+
+  <div class="avatar" id="avatar">🌟</div>
+
+  <div class="status" id="status">Pronto para aprender!</div>
+
+  <div class="transcript" id="transcript">
+    <span style="color:#6b7280">A aula vai aparecer aqui...</span>
+  </div>
+
+  <button class="btn btn-start" id="btnStart" onclick="startClass()">🎤 INICIAR AULA</button>
+  <button class="btn btn-stop hidden" id="btnStop" onclick="stopClass()">⏹ ENCERRAR AULA</button>
+</div>
+
+<script>
+  // ── Stars background ──────────────────────────────────────────────────────
+  const starsEl = document.getElementById('stars');
+  for (let i = 0; i < 40; i++) {
+    const s = document.createElement('div');
+    s.className = 'star';
+    const size = Math.random() * 3 + 1;
+    s.style.cssText = `
+      width:${size}px; height:${size}px;
+      left:${Math.random()*100}%;
+      top:${Math.random()*100}%;
+      --d:${Math.random()*4+2}s;
+      --o:${Math.random()*0.7+0.1};
+      animation-delay:${Math.random()*4}s;
+    `;
+    starsEl.appendChild(s);
+  }
+
+  // ── Audio / WebSocket ────────────────────────────────────────────────────
+  let ws, audioCtx, processor, source, stream;
+  let playing = false;
+  const pcmQueue = [];
+
+  const avatar    = document.getElementById('avatar');
+  const statusEl  = document.getElementById('status');
+  const transcript= document.getElementById('transcript');
+  const btnStart  = document.getElementById('btnStart');
+  const btnStop   = document.getElementById('btnStop');
+
+  function setStatus(txt, speaking = false) {
+    statusEl.textContent = txt;
+    avatar.classList.toggle('speaking', speaking);
+  }
+
+  function addLine(speaker, text) {
+    const first = transcript.querySelector('span[style]');
+    if (first) first.remove();
+    const p = document.createElement('p');
+    p.className = speaker;
+    p.innerHTML = `<b>${speaker === 'luna' ? '🌟 Luna' : '👧 Você'}:</b> ${text}`;
+    transcript.appendChild(p);
+    transcript.scrollTop = transcript.scrollHeight;
+  }
+
+  // ── PCM playback ─────────────────────────────────────────────────────────
+  function enqueuePCM(arrayBuffer) {
+    const int16 = new Int16Array(arrayBuffer);
+    const float32 = new Float32Array(int16.length);
+    for (let i = 0; i < int16.length; i++) float32[i] = int16[i] / 32768;
+    pcmQueue.push(float32);
+    if (!playing) drainQueue();
+  }
+
+  function drainQueue() {
+    if (!pcmQueue.length) { playing = false; setStatus('Ouvindo...'); return; }
+    playing = true;
+    setStatus('Luna está falando...', true);
+    const data   = pcmQueue.shift();
+    const buffer = audioCtx.createBuffer(1, data.length, 24000);
+    buffer.getChannelData(0).set(data);
+    const src = audioCtx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(audioCtx.destination);
+    src.onended = drainQueue;
+    src.start();
+  }
+
+  // ── Start class ───────────────────────────────────────────────────────────
+  async function startClass() {
+    audioCtx = new AudioContext({ sampleRate: 24000 });
+    await audioCtx.resume();
+
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(`${proto}://${location.host}/ws`);
+    ws.binaryType = 'arraybuffer';
+
+    ws.onopen = async () => {
+      setStatus('Conectando...');
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 16000, channelCount: 1 }, video: false });
+      const micCtx = new AudioContext({ sampleRate: 16000 });
+      source    = micCtx.createMediaStreamSource(stream);
+      processor = micCtx.createScriptProcessor(4096, 1, 1);
+      source.connect(processor);
+      processor.connect(micCtx.destination);
+      processor.onaudioprocess = e => {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        const f32 = e.inputBuffer.getChannelData(0);
+        const i16 = new Int16Array(f32.length);
+        for (let i = 0; i < f32.length; i++) i16[i] = Math.max(-32768, Math.min(32767, f32[i] * 32768));
+        ws.send(i16.buffer);
+      };
+      setStatus('Ouvindo...');
+      btnStart.classList.add('hidden');
+      btnStop.classList.remove('hidden');
+      avatar.textContent = '😊';
+    };
+
+    ws.onmessage = e => {
+      if (e.data instanceof ArrayBuffer) {
+        enqueuePCM(e.data);
+      } else {
+        const msg = JSON.parse(e.data);
+        if (msg.type === 'transcript') addLine(msg.speaker, msg.text);
+      }
+    };
+
+    ws.onclose = () => {
+      setStatus('Aula encerrada');
+      avatar.textContent = '🌟';
+      btnStart.classList.remove('hidden');
+      btnStop.classList.add('hidden');
+    };
+  }
+
+  function stopClass() {
+    if (processor) { processor.disconnect(); processor = null; }
+    if (source)    { source.disconnect(); source = null; }
+    if (stream)    stream.getTracks().forEach(t => t.stop());
+    if (ws)        ws.close();
+    setStatus('Até a próxima aula! 👋');
+    avatar.textContent = '🌟';
+  }
+</script>
+</body>
+</html>
